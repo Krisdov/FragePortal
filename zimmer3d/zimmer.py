@@ -12,7 +12,8 @@ from mathutils import Vector
 # ----------------------------------------------------------------- Masse
 L = 3.44          # Tuerwand (gemessen)
 W = 2.80          # Fensterwand (gemessen)
-L_OPP, W_OPP = 3.37, 2.91   # Paneelwand gegenueber der Tuer / weisse Wand (gemessen)
+L_OPP, W_OPP = L, W         # Grundriss wird als Rechteck gebaut und am Ende zum Trapez verzogen
+W_PLAIN = 2.91              # weisse Wand (gemessen): parallel zur Fensterwand, je Seite 5,5 cm laenger
 H = 2.50          # Deckenhoehe (GESCHAETZT)
 WAIN = 1.24       # Paneelhoehe (gemessen)
 SILL = 0.90       # Fensterbank-Oberkante (gemessen)
@@ -471,6 +472,22 @@ cams = [camera('Kam_Fensterecke', (0.22, 0.25, 1.50), (L, W - 0.4, 1.05)),
         camera('Kam_Paneelwand', (1.3, W - 0.2, 1.50), (1.5, 0, 1.05))]
 scene.camera = cams[0]
 
+# --- Trapez: Fensterwand und weisse Wand parallel, Ueberstand symmetrisch ---
+# Bilineare Verzerrung: bei x = L unveraendert, bei x = 0 wird y um die Raummitte
+# auf W_PLAIN gestreckt. Tuerwand und Paneelwand laufen dadurch leicht schraeg.
+def warp(w):
+    t = max(0.0, 1.0 - w.x / L)
+    w.y = W / 2 + (w.y - W / 2) * (1.0 + t * (W_PLAIN / W - 1.0))
+    return w
+
+
+for o in scene.objects:
+    if o.type == 'MESH':
+        bpy.context.view_layer.update()
+        mw = o.matrix_world.copy(); inv = mw.inverted()
+        for v in o.data.vertices:
+            v.co = inv @ warp(mw @ v.co)
+
 # --- Render-Einstellungen ----------------------------------------------
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
 samples = int(args[args.index('--samples') + 1]) if '--samples' in args else 256
@@ -483,6 +500,13 @@ scene.view_settings.exposure = 0.6
 scene.unit_settings.system = 'METRIC'
 
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, 'zimmer.blend'))
+if '--glb' in args:
+    import base64
+    glb = os.path.join(HERE, 'viewer', 'zimmer.glb')
+    bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', export_apply=False, export_cameras=False,
+                              export_lights=False, export_yup=True, export_texcoords=False)
+    with open(glb, 'rb') as f, open(os.path.join(HERE, 'viewer', 'zimmer.b64.txt'), 'w') as g:
+        g.write(base64.b64encode(f.read()).decode())
 print('gespeichert: zimmer.blend')
 
 if '--render' in args:

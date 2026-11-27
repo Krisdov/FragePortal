@@ -243,7 +243,7 @@
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
   // Raum als Viereck (A, B, C, D gegen den Uhrzeigersinn), Abstand zur Wand 28 cm
-  const poly = [[0.0718, -0.1091], [3.44, 0], [3.44, 2.80], [0, 2.80]];
+  const poly = [[0, -0.055], [3.44, 0], [3.44, 2.80], [0, 2.855]];
   function clampToRoom() {
     for (let it = 0; it < 3; it++) for (let i = 0; i < 4; i++) {
       const p = poly[i], q = poly[(i + 1) % 4];
