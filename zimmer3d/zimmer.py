@@ -11,14 +11,16 @@ from mathutils import Vector
 
 # ----------------------------------------------------------------- Masse
 L = 3.44          # Tuerwand (gemessen)
-W = 2.80          # Fensterwand (gemessen; Gegenwand wurde mit 2,91 gemessen)
+W = 2.80          # Fensterwand (gemessen)
+L_OPP, W_OPP = 3.37, 2.91   # Paneelwand gegenueber der Tuer / weisse Wand (gemessen)
 H = 2.50          # Deckenhoehe (GESCHAETZT)
 WAIN = 1.24       # Paneelhoehe (gemessen)
 SILL = 0.90       # Fensterbank-Oberkante (gemessen)
 N_HI, N_LO = W - 0.79, 0.84      # Fensternische: 79 cm / 84 cm von den Ecken
 ND, T = 0.25, 0.40               # Nischentiefe / Wandstaerke (geschaetzt)
-WY0, WY1 = N_LO + 0.11, N_HI - 0.11   # Fensterrahmen (Laibung schraeg)
-WZ1 = 2.08
+SP = (N_HI - N_LO - 0.90) / 2    # Schraege der Laibung (Fensterrahmen 90 cm breit, geschaetzt)
+WY0, WY1 = N_LO + SP, N_HI - SP
+WZ1 = 2.14
 D_X0, D_X1 = 0.62, 1.56          # Tuerzarge aussen: 62 cm von Ecke, 1,88 m Paneel
 DT = 0.15                        # Staerke Tuerwand
 DOOR_OPEN = math.radians(25)
@@ -136,7 +138,7 @@ def emit_mat(name, col, strength):
 GREIGE = (0.62, 0.555, 0.485)
 M_WALL = paint('Wand_Raufaser', (0.86, 0.86, 0.84), 0.92, 260, 0.55)
 M_PANEL = paint('Paneel_Lack_greige', GREIGE, 0.38, 60, 0.05)
-M_CEIL = paint('Decke_Profilholz', (0.74, 0.70, 0.64), 0.5, 60, 0.05)
+M_CEIL = paint('Decke_Profilholz', (0.80, 0.76, 0.70), 0.5, 60, 0.05)
 M_DOOR = paint('Tuerblatt_Lack', (0.72, 0.69, 0.64), 0.35, 60, 0.04)
 M_PVC = paint('Fenster_PVC', (0.88, 0.88, 0.88), 0.25)
 M_WHITE = paint('Kunststoff_weiss', (0.85, 0.85, 0.83), 0.35)
@@ -220,10 +222,34 @@ def simple(name, mat, a, b, bevel=0.0):
     B = Builder(); B.box(a, b); return B.build(name, mat, bevel)
 
 
+# --- Grundriss (Viereck aus den vier gemessenen Wandlaengen) ------------
+# Annahme: rechter Winkel in der Ecke Tuerwand/Fensterwand. Ecke A (weisse Wand/Paneelwand)
+# ergibt sich aus den Abstaenden L_OPP zu B=(L,0) und W_OPP zu D=(0,W).
+_dx, _dy = -L, W
+_dist = math.hypot(_dx, _dy)
+_a = (L_OPP ** 2 - W_OPP ** 2 + _dist ** 2) / (2 * _dist)
+_h = math.sqrt(L_OPP ** 2 - _a ** 2)
+A = (L + _a * _dx / _dist - _h * _dy / _dist, _a * _dy / _dist + _h * _dx / _dist)
+B, D = (L, 0.0), (0.0, W)
+print('Ecke A:', A)
+
+
+def unit(dx, dy):
+    k = math.hypot(dx, dy); return (dx / k, dy / k)
+
+
+D_OPP = unit(A[0] - B[0], A[1] - B[1]); N_OPP = (D_OPP[1], -D_OPP[0])      # Paneelwand ab B
+D_PLN = unit(D[0] - A[0], D[1] - A[1]); N_PLN = (D_PLN[1], -D_PLN[0])      # weisse Wand ab A
+
+
+def along(p, d, s):
+    return (p[0] + d[0] * s, p[1] + d[1] * s)
+
+
 # --- Rohbau -----------------------------------------------------------
 walls = Builder()
-walls.box((-0.2, -0.2, -0.1), (0, W + DT, H + 0.12))                 # weisse Wand x=0
-walls.box((-0.2, -0.2, -0.1), (L + T, 0, H + 0.12))                  # Wand y=0
+walls.prism([(-0.3, -0.4), A, D, (0, W + DT), (-0.3, W + DT)], 'xy', (-0.1, H + 0.12))   # weisse Wand
+walls.prism([(-0.3, -0.4), (L + T, -0.4), (L + T, 0), B, A], 'xy', (-0.1, H + 0.12))       # Paneelwand
 walls.box((0, W, -0.1), (D_X0 + 0.08, W + DT, H + 0.12))             # Tuerwand links
 walls.box((D_X1 - 0.08, W, -0.1), (L, W + DT, H + 0.12))             # Tuerwand rechts
 walls.box((D_X0 + 0.08, W, 2.00), (D_X1 - 0.08, W + DT, H + 0.12))   # Sturz
@@ -232,7 +258,7 @@ walls.prism([(L, -0.2), (L, N_LO), (L + ND, WY0), (L + T, WY0), (L + T, -0.2)], 
 walls.prism([(L, N_HI), (L, W + DT), (L + T, W + DT), (L + T, WY1), (L + ND, WY1)], 'xy', (-0.1, H + 0.12))
 walls.prism([(L, N_LO), (L, N_HI), (L + ND, WY1), (L + T, WY1), (L + T, WY0), (L + ND, WY0)], 'xy', (-0.1, SILL - 0.03))
 walls.box((L + ND, WY0, WZ1), (L + T, WY1, H + 0.12))                # ueber dem Fenster
-arch_z, arch_rise, mid, half = 2.10, 0.12, (N_LO + N_HI) / 2, (N_HI - N_LO) / 2
+arch_z, arch_rise, mid, half = 2.12, 0.10, (N_LO + N_HI) / 2, (N_HI - N_LO) / 2
 R = (half ** 2 + arch_rise ** 2) / (2 * arch_rise)
 a0 = math.asin(half / R)
 arc = [(mid + R * math.sin(a), arch_z + arch_rise - R + R * math.cos(a))
@@ -245,17 +271,19 @@ walls.box((-0.1, W + 1.9, -0.1), (2.7, W + 2.0, H + 0.12))
 walls.box((-0.1, W + DT, H), (2.7, W + 2.0, H + 0.12))
 walls.build('Waende', M_WALL)
 
-simple('Boden', M_FLOOR, (-0.2, -0.2, -0.1), (L + T, W + DT, 0))
+simple('Boden', M_FLOOR, (-0.3, -0.4, -0.1), (L + T, W + DT, 0))
 simple('Flurboden', M_HALL, (-0.1, W + DT, -0.1), (2.7, W + 2.0, 0))
 
-# --- Decke: Profilbretter parallel zur Tuerwand ------------------------
+# --- Decke: Profilbretter parallel zur Fensterwand ---------------------
 ceil = Builder()
-ceil.box((-0.2, -0.2, H + 0.014), (L + T, W + DT, H + 0.12))
-y = 0.0
-while y < W - 1e-6:
-    ceil.box((0, y + 0.003, H), (L, min(y + 0.095, W) - 0.003, H + 0.014)); y += 0.095
-for a, b in (((0, 0), (L, 0.02)), ((0, W - 0.02), (L, W)), ((0, 0.02), (0.02, W - 0.02)), ((L - 0.02, 0.02), (L, W - 0.02))):
-    ceil.box((a[0], a[1], H - 0.02), (b[0], b[1], H))
+ceil.box((-0.3, -0.4, H + 0.014), (L + T, W + DT, H + 0.12))
+x = 0.0
+while x < L - 1e-6:
+    ceil.box((x + 0.003, -0.15, H), (min(x + 0.095, L) - 0.003, W, H + 0.014)); x += 0.095
+ceil.box((0, W - 0.02, H - 0.02), (L, W, H))
+ceil.box((L - 0.02, 0, H - 0.02), (L, W - 0.02, H))
+ceil.obox(B, D_OPP, N_OPP, (0.02, L_OPP), (0, 0.02), (H - 0.0203, H))
+ceil.obox(A, D_PLN, N_PLN, (0.02, W_OPP - 0.02), (0, 0.02), (H - 0.0206, H))
 ceil.build('Decke', M_CEIL, bevel=0.0015)
 
 # --- Wandpaneele (Stabbretter mit Perlstab, Fries, Abdeckleiste) --------
@@ -286,19 +314,15 @@ def wainscot(p, d, n, length, z0=0.0, top=WAIN, skirting=True, frieze=True, cap_
         panel.obox(p, d, n, (end_stile, end_stile + 0.06), (0, 0.026), (z0, top))
 
 
-def unit(dx, dy):
-    k = math.hypot(dx, dy); return (dx / k, dy / k)
-
-
 SHELF = 0.60
 wainscot((D_X1, W), (1, 0), (0, -1), L - D_X1, cap_len=L - D_X1 - SHELF, end_stile=0.0)   # Tuerwand 1,88 m
 wainscot((L, W), (0, -1), (-1, 0), W - N_HI, eps=0.0005)                                             # Fensterwand 79 cm
 wainscot((L, N_HI), (0, -1), (-1, 0), N_HI - N_LO, top=SILL - 0.03, frieze=False, eps=0.0005)         # unter der Fensterbank
 wainscot((L, N_LO), (0, -1), (-1, 0), N_LO, eps=0.0005)                                              # Fensterwand 84 cm
-wainscot((L, 0), (-1, 0), (0, 1), L)                                                     # Wand y=0
-rl = math.hypot(ND, 0.11)                                                                # Laibungen
-wainscot((L, N_HI), unit(ND, -0.11), unit(-0.11, -ND), rl - 0.07, z0=SILL, skirting=False, eps=0.001)
-wainscot((L, N_LO), unit(ND, 0.11), unit(-0.11, ND), rl - 0.07, z0=SILL, skirting=False, eps=0.001)
+wainscot(B, D_OPP, N_OPP, L_OPP)                                                     # Wand y=0
+rl = math.hypot(ND, SP)                                                                # Laibungen
+wainscot((L, N_HI), unit(ND, -SP), unit(-SP, -ND), rl - 0.07, z0=SILL, skirting=False, eps=0.001)
+wainscot((L, N_LO), unit(ND, SP), unit(-SP, ND), rl - 0.07, z0=SILL, skirting=False, eps=0.001)
 
 # Ablagebrett mit Konsolen in der Ecke Tuerwand/Fensterwand
 panel.box((L - SHELF, W - 0.20, WAIN - 0.012), (L - 0.024, W, WAIN + 0.012))
@@ -336,7 +360,7 @@ for a, b in (((ky0, kz0), (ky0 + 0.07, kz1)), ((ky1 - 0.07, kz0), (ky1, kz1)), (
 panel.build('Paneele_Zargen', M_PANEL, bevel=0.0012)
 
 # Eichen-Sockelleisten an den weissen Waenden
-oak.box((0, 0, 0), (0.014, W, 0.06))
+oak.obox(A, D_PLN, N_PLN, (0, W_OPP), (0, 0.014), (0, 0.06))
 oak.box((0, W - 0.014, 0), (D_X0, W, 0.06))
 oak.build('Sockelleisten', M_OAK, bevel=0.002)
 
@@ -372,10 +396,10 @@ win.box((xf - 0.05, WY1 - 0.082, 1.33), (xf - 0.03, WY1 - 0.063, 1.475))        
 win.build('Fenster', M_PVC, bevel=0.003)
 simple('Fensterglas', M_GLASS, (xf + 0.02, WY0 + 0.10, SILL + 0.10), (xf + 0.026, WY1 - 0.10, WZ1 - 0.10))
 strap = Builder()
-strap.obox((L, N_HI), unit(ND, -0.11), unit(-0.11, -ND), (0.185, 0.20), (0.001, 0.003), (WAIN + 0.06, 2.08))
+strap.obox((L, N_HI), unit(ND, -SP), unit(-SP, -ND), (0.185, 0.20), (0.001, 0.003), (WAIN + 0.06, 2.08))
 strap.build('Rollladengurt', M_STRAP)
 bx = Builder()
-bx.obox((L, N_HI), unit(ND, -0.11), unit(-0.11, -ND), (0.165, 0.215), (0.016, 0.05), (1.00, 1.14))
+bx.obox((L, N_HI), unit(ND, -SP), unit(-SP, -ND), (0.165, 0.215), (0.016, 0.05), (1.00, 1.14))
 bx.build('Gurtwickler', M_CREAM, bevel=0.006)
 
 # --- Elektrik, Lueftung, Kleinteile ------------------------------------
@@ -395,7 +419,11 @@ def socket(B, D, p, d, n, zc, switch=False):
 
 socket(white, dark, (D_X1 + 0.10, W), (1, 0), (0, -1), 1.35, switch=True)   # neben der Tuer
 socket(white, dark, (L - SHELF - 0.10, W), (1, 0), (0, -1), 1.33)           # vor dem Ablagebrett
-socket(white, dark, (L - 1.05, 0), (1, 0), (0, 1), 1.33)                    # Wand y=0
+socket(white, dark, along(B, D_OPP, 1.05), D_OPP, N_OPP, 1.33)              # Paneelwand, einzeln
+for k in (-0.0355, 0.0355):                                                 # Paneelwand, Doppelsteckdose
+    socket(white, dark, along(B, D_OPP, 1.90 + k), D_OPP, N_OPP, 1.33)
+socket(white, dark, along(A, D_PLN, 0.95), D_PLN, N_PLN, 0.30)              # weisse Wand, tief
+dark.obox(along(B, D_OPP, 2.15), D_OPP, N_OPP, (-0.02, 0.02), (0, 0.0006), (2.18, 2.215))   # Loch in der Wand
 white.prism(circle(0.24, 2.05, 0.075), 'xz', (W - 0.008, W))                # Lueftungsgitter
 white.prism(circle(N_HI + 0.06, 1.33, 0.04), 'yz', (L - 0.005, L))          # Blinddeckel
 for i in range(9):
@@ -408,9 +436,9 @@ dark.build('Details_dunkel', M_DARK)
 
 # --- Deckenleuchte (Stofftrommel) + Licht ------------------------------
 lamp = Builder()
-lamp.prism(circle(L / 2, W / 2, 0.225, 64), 'xy', (H - 0.20, H - 0.03))
+lamp.prism(circle(L / 2, W / 2, 0.25, 64), 'xy', (H - 0.15, H - 0.02))
 ob = lamp.build('Deckenleuchte', M_SHADE, smooth=True)
-base = Builder(); base.prism(circle(L / 2, W / 2, 0.06, 32), 'xy', (H - 0.03, H))
+base = Builder(); base.prism(circle(L / 2, W / 2, 0.06, 32), 'xy', (H - 0.02, H))
 base.build('Leuchte_Baldachin', M_WHITE)
 
 ld = bpy.data.lights.new('Flurlicht', 'POINT'); ld.energy = 12; ld.shadow_soft_size = 0.1
@@ -440,7 +468,7 @@ def camera(name, pos, target, lens=17):
 cams = [camera('Kam_Fensterecke', (0.22, 0.25, 1.50), (L, W - 0.4, 1.05)),
         camera('Kam_Tuer', (L - 0.25, 0.25, 1.50), (0.6, W, 1.10)),
         camera('Kam_Fenster', (0.25, W - 0.3, 1.50), (L, 0.9, 1.05)),
-        camera('Kam_Paneelwand', (0.9, W - 0.25, 1.50), (L - 0.6, 0, 1.0))]
+        camera('Kam_Paneelwand', (1.3, W - 0.2, 1.50), (1.5, 0, 1.05))]
 scene.camera = cams[0]
 
 # --- Render-Einstellungen ----------------------------------------------
