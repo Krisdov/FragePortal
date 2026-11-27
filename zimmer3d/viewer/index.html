@@ -1,0 +1,282 @@
+<title>Mein Zimmer 3D</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* Layout: Vollbild-3D-Ansicht, Bedienelemente schweben an den Rändern. Bewusst nur ein dunkles Erscheinungsbild. */
+  :root {
+    --bg: #1d1a17;
+    --panel: rgba(29, 26, 23, 0.72);
+    --fg: #f3ede4;
+    --muted: #c9bdb0;
+    --accent: #e0a85a;
+    --line: rgba(243, 237, 228, 0.28);
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--font); overflow: hidden; }
+  #stage { position: relative; height: 100%; width: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .bar {
+    position: absolute; top: 0; left: 0; right: 0;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding-block: 10px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    pointer-events: none;
+  }
+  .bar > * { pointer-events: auto; }
+  .chip {
+    font: 600 13px/1 var(--font); color: var(--fg);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+    padding: 9px 13px; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  .chip:hover, .chip:focus-visible { border-color: var(--accent); outline: none; }
+  .chip[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  #hint {
+    position: absolute; right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    max-width: min(320px, calc(100% - 180px));
+    font-size: 12.5px; line-height: 1.4; color: var(--muted); text-align: center;
+    background: var(--panel); border-radius: 10px; padding: 8px 12px; pointer-events: none;
+    transition: opacity .6s;
+  }
+  #stick {
+    position: absolute; width: 116px; height: 116px; border-radius: 50%;
+    left: calc(max(16px, env(safe-area-inset-left, 0px)) + 4px);
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    background: var(--panel); border: 1px solid var(--line); touch-action: none;
+  }
+  #knob {
+    position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px;
+    border-radius: 50%; background: var(--accent); opacity: .92; pointer-events: none;
+  }
+  #stick span { position: absolute; left: 0; right: 0; top: -22px; text-align: center; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  #status[hidden] { display: none; }
+  #status { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; color: var(--muted); background: var(--bg); padding: 24px; text-align: center; }
+</style>
+
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div class="bar" role="toolbar" aria-label="Standpunkte">
+    <button class="chip" id="v-ecke" data-view="ecke">Ecke</button>
+    <button class="chip" id="v-tuer" data-view="tuer">An der Tür</button>
+    <button class="chip" id="v-fenster" data-view="fenster">Am Fenster</button>
+    <button class="chip" id="v-mitte" data-view="mitte">Raummitte</button>
+    <button class="chip" id="t-licht" aria-pressed="true">Lampe an</button>
+  </div>
+  <div id="stick" aria-label="Laufen"><span>Laufen</span><div id="knob"></div></div>
+  <div id="hint">Ziehen: umsehen · Kreis links oder W A S D: laufen</div>
+  <div id="status">Zimmer wird geladen …</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+(function () {
+  const statusEl = document.getElementById('status');
+  const fail = (msg) => { statusEl.hidden = false; statusEl.textContent = msg; };
+  if (!window.THREE || !THREE.GLTFLoader) { fail('Die 3D-Bibliothek konnte nicht geladen werden. Bitte Seite neu laden.'); return; }
+
+  const canvas = document.getElementById('c');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+  catch (e) { fail('Dieses Gerät unterstützt hier kein WebGL – die 3D-Ansicht kann nicht starten.'); return; }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xc4dcf6);
+  const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 60);
+  camera.rotation.order = 'YXZ';
+
+  // Blender (x, y, z)  ->  three (x, z, -y).  Raum: x 0..3,44  y 0..2,80
+  const B = (x, y, z) => new THREE.Vector3(x, z, -y);
+
+  // ---- Licht
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xa8927a, 0.62));
+  const lamp = new THREE.PointLight(0xffe9c8, 0.75, 9, 1.4);
+  lamp.position.copy(B(1.72, 1.40, 2.25));
+  scene.add(lamp);
+  const hall = new THREE.PointLight(0xfff0dc, 0.35, 5, 1.5);
+  hall.position.copy(B(1.3, 3.8, 2.2));
+  scene.add(hall);
+  const sun = new THREE.DirectionalLight(0xfff1d8, 1.05);
+  const sunDir = new THREE.Vector3(-1.0, -0.75, -0.25).normalize();
+  sun.target.position.copy(B(2.2, 1.6, 0));
+  sun.position.copy(sun.target.position).addScaledVector(sunDir, -9);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 20 });
+  sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.02;
+  scene.add(sun, sun.target);
+
+  // ---- Bodenbelag (Eichen-Vinyl, Dielen laufen parallel zur Fensterwand)
+  function floorTexture() {
+    const W = 512, H = 1024, rows = 8, rh = W / rows;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let r = 0; r < rows; r++) {
+      const off = Math.floor(rnd() * H);
+      for (let k = 0; k < 2; k++) {
+        const l = 34 + rnd() * 10, y0 = off + k * H / 2;
+        for (const yy of [y0, y0 - H]) {
+          g.fillStyle = 'hsl(' + (30 + rnd() * 5) + ',56%,' + l + '%)';
+          g.fillRect(r * rh, yy, rh, H / 2);
+          for (let i = 0; i < 46; i++) {              // Maserung
+            const x = r * rh + rnd() * rh, a = 0.04 + rnd() * 0.09;
+            g.strokeStyle = rnd() < 0.6 ? 'rgba(60,32,8,' + a + ')' : 'rgba(255,214,150,' + a + ')';
+            g.lineWidth = 0.6 + rnd() * 1.6;
+            g.beginPath(); g.moveTo(x, yy);
+            g.bezierCurveTo(x + rnd() * 6 - 3, yy + H / 6, x + rnd() * 6 - 3, yy + H / 3, x + rnd() * 4 - 2, yy + H / 2); g.stroke();
+          }
+          for (let i = 0; i < 2; i++) {               // Äste
+            const kx = r * rh + 10 + rnd() * (rh - 20), ky = yy + rnd() * H / 2;
+            g.fillStyle = 'rgba(58,30,8,0.55)';
+            g.beginPath(); g.ellipse(kx, ky, 3 + rnd() * 3, 6 + rnd() * 8, 0, 0, 7); g.fill();
+          }
+          g.fillStyle = 'rgba(40,22,8,0.75)'; g.fillRect(r * rh, yy, rh, 1.5);
+        }
+      }
+      g.fillStyle = 'rgba(40,22,8,0.7)'; g.fillRect(r * rh, 0, 1.2, H);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return t;
+  }
+  const ftex = floorTexture(); ftex.repeat.set(4.2 / 1.48, 3.35 / 2.44);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 3.35),
+    new THREE.MeshStandardMaterial({ map: ftex, roughness: 0.55, metalness: 0 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(1.8, 0.002, -1.275); floor.receiveShadow = true;
+  scene.add(floor);
+
+  // ---- Modell
+  const shadeOn = new THREE.MeshBasicMaterial({ color: 0xfff4de });
+  const shadeOff = new THREE.MeshStandardMaterial({ color: 0xe9e4da, roughness: 0.9 });
+  let shadeMesh = null;
+  const tint = { Sockelleiste_Eiche: 0x9a6a33, Flur_Parkett: 0xa87840, Boden_Vinyl_Eiche: 0x8a5a24 };
+
+  fetch('zimmer.glb').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+    new THREE.GLTFLoader().parse(buf, '', gltf => {
+      gltf.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const n = o.material && o.material.name;
+        o.castShadow = o.receiveShadow = true;
+        if (n === 'Glas') {
+          o.material = new THREE.MeshStandardMaterial({ color: 0xdbeaf7, transparent: true, opacity: 0.18, roughness: 0.05 });
+          o.castShadow = false; o.receiveShadow = false;
+        } else if (n === 'Lampenschirm') {
+          o.material = shadeOn; o.castShadow = false; o.receiveShadow = false; shadeMesh = o;
+        } else if (tint[n]) {
+          o.material.color.setHex(tint[n]); o.material.color.convertSRGBToLinear();
+        }
+        if (o.material.isMeshStandardMaterial) o.material.metalness = n === 'Messing' ? 1 : 0;
+      });
+      scene.add(gltf.scene);
+      statusEl.hidden = true;
+    }, () => fail('Das Zimmermodell konnte nicht gelesen werden.'));
+  }).catch(() => fail('Das Zimmermodell konnte nicht geladen werden. Bitte Seite neu laden.'));
+
+  // ---- Standpunkte (Blender-Koordinaten x, y; Blickziel x, y)
+  const EYE = 1.62;
+  const views = {
+    ecke:    [0.45, 0.40, 3.2, 2.3],
+    tuer:    [1.10, 2.40, 2.6, 0.2],
+    fenster: [2.95, 1.40, 0.0, 1.9],
+    mitte:   [1.72, 1.40, 3.44, 1.42],
+  };
+  let px, py, yaw = 0, pitch = 0;
+  function goto(name) {
+    const v = views[name]; px = v[0]; py = v[1];
+    const dx = v[2] - v[0], dz = -(v[3] - v[1]);
+    yaw = Math.atan2(-dx, -dz); pitch = -0.06;
+  }
+  goto('ecke');
+  document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => goto(b.dataset.view)));
+  const lightBtn = document.getElementById('t-licht');
+  lightBtn.addEventListener('click', () => {
+    const on = lightBtn.getAttribute('aria-pressed') !== 'true';
+    lightBtn.setAttribute('aria-pressed', on); lightBtn.textContent = on ? 'Lampe an' : 'Lampe aus';
+    lamp.visible = on; if (shadeMesh) shadeMesh.material = on ? shadeOn : shadeOff;
+  });
+
+  // ---- Umsehen
+  const hint = document.getElementById('hint');
+  const hideHint = () => { hint.style.opacity = 0; };
+  let look = null;
+  canvas.addEventListener('pointerdown', e => { look = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    if (!look || e.pointerId !== look.id) return;
+    const k = 0.0042 * (camera.fov / 72);
+    yaw += (e.clientX - look.x) * k; pitch += (e.clientY - look.y) * k;
+    pitch = Math.max(-1.35, Math.min(1.35, pitch));
+    look.x = e.clientX; look.y = e.clientY; hideHint();
+  });
+  const endLook = e => { if (look && e.pointerId === look.id) look = null; };
+  canvas.addEventListener('pointerup', endLook); canvas.addEventListener('pointercancel', endLook);
+  canvas.addEventListener('wheel', e => {
+    camera.fov = Math.max(35, Math.min(95, camera.fov + e.deltaY * 0.03)); camera.updateProjectionMatrix(); e.preventDefault();
+  }, { passive: false });
+
+  // ---- Laufen: Steuerkreis + Tastatur
+  const stick = document.getElementById('stick'), knob = document.getElementById('knob');
+  let jx = 0, jy = 0, sid = null;
+  function stickMove(e) {
+    const r = stick.getBoundingClientRect(), R = r.width / 2;
+    let dx = e.clientX - (r.left + R), dy = e.clientY - (r.top + R);
+    const d = Math.hypot(dx, dy), m = R - 20;
+    if (d > m) { dx *= m / d; dy *= m / d; }
+    jx = dx / m; jy = dy / m; knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+  }
+  stick.addEventListener('pointerdown', e => { sid = e.pointerId; stick.setPointerCapture(sid); stickMove(e); hideHint(); });
+  stick.addEventListener('pointermove', e => { if (e.pointerId === sid) stickMove(e); });
+  const stickEnd = e => { if (e.pointerId === sid) { sid = null; jx = jy = 0; knob.style.transform = ''; } };
+  stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
+  const keys = {};
+  addEventListener('keydown', e => { keys[e.code] = true; if (e.code.startsWith('Arrow')) e.preventDefault(); hideHint(); });
+  addEventListener('keyup', e => { keys[e.code] = false; });
+  addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+  // Raum als Viereck (A, B, C, D gegen den Uhrzeigersinn), Abstand zur Wand 28 cm
+  const poly = [[0.0718, -0.1091], [3.44, 0], [3.44, 2.80], [0, 2.80]];
+  function clampToRoom() {
+    for (let it = 0; it < 3; it++) for (let i = 0; i < 4; i++) {
+      const p = poly[i], q = poly[(i + 1) % 4];
+      let nx = -(q[1] - p[1]), ny = q[0] - p[0]; const l = Math.hypot(nx, ny); nx /= l; ny /= l;
+      const d = (px - p[0]) * nx + (py - p[1]) * ny;
+      if (d < 0.28) { px += nx * (0.28 - d); py += ny * (0.28 - d); }
+    }
+  }
+
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 90 : 72; camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize); resize();
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    let f = -jy, s = jx;
+    if (keys.KeyW || keys.ArrowUp) f += 1; if (keys.KeyS || keys.ArrowDown) f -= 1;
+    if (keys.KeyD) s += 1; if (keys.KeyA) s -= 1;
+    if (keys.ArrowLeft) yaw += 1.6 * dt; if (keys.ArrowRight) yaw -= 1.6 * dt;
+    if (f || s) {
+      const v = 1.5 * dt, sn = Math.sin(yaw), cs = Math.cos(yaw);
+      const wx = (-sn * f + cs * s) * v, wz = (-cs * f - sn * s) * v;   // three x / z
+      px += wx; py -= wz; clampToRoom();
+    }
+    camera.position.set(px, EYE, -py);
+    camera.rotation.set(-pitch, yaw, 0);
+    if (canvas.width !== Math.floor(canvas.clientWidth * renderer.getPixelRatio())) resize();
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
